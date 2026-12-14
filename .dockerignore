@@ -1,6 +1,9 @@
 *
 !api.py
+!web/
 !web/public/
+!web/public/**
+!reports/
 !reports/risk.json
 !reports/risk.sha256
 !reports/validation.pdf
