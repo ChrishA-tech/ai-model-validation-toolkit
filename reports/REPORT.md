@@ -1,7 +1,7 @@
 # Credit model validation
 
 **Research only · No approval for lending**
-Review flags — stress sensitivity.
+Review flags - stress sensitivity.
 
 UCI Statlog German Credit · 700 development / 300 held out · seed 217 · 90 bad labels in test.
 The target is the historical bad-credit class. No default horizon is available.
@@ -51,12 +51,12 @@ Largest absolute bin gap = 22.3% (n=11). ECE uses five equal-width bins. Fit any
 
 Mean background log-odds -1.174. Largest mean absolute contributions across held-out cases, in log-odds:
 
-- checking_A14 — 0.401
-- history_A34 — 0.360
-- checking_A11 — 0.325
-- installment — 0.288
-- amount — 0.282
-- purpose_A40 — 0.260
+- checking_A14 - 0.401
+- history_A34 - 0.360
+- checking_A11 - 0.325
+- installment - 0.288
+- amount - 0.282
+- purpose_A40 - 0.260
 
 [Local explanations](shap.csv) reconstruct all 300 logits. Interventional SHAP ignores feature dependence and cannot imply causality.
 

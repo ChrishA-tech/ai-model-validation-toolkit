@@ -50,6 +50,26 @@ def export(r):
                 "This study cannot support IFRS 9 provisioning or regulatory capital.",
             ],
         ),
+        (
+            "Error analysis and temporal check",
+            [
+                f"Bootstrap AUC gain vs logistic   95% CI [{r['bootstrap_auc_ci'][0]:.4f}, {r['bootstrap_auc_ci'][1]:.4f}]",
+                f"Temporal proxy backtest   train {r['temporal']['train_n']}   test {r['temporal']['test_n']}",
+                f"Temporal XGBoost AUC {r['temporal']['xgboost']['auc']:.4f}   logistic AUC {r['temporal']['logistic']['auc']:.4f}",
+                "Train label is September delay, test label is October default.",
+                "Related labels, not identical. Stability evidence only.",
+                f"Schema rows {r['checks']['schema']['rows']}   columns {r['checks']['schema']['columns']}",
+                f"Missing cells {r['checks']['missing_corrupt']['missing']}   non-finite {r['checks']['missing_corrupt']['non_finite']}",
+                f"Repeated profiles {r['checks']['duplicates']['repeated_rows']}   split overlap {r['checks']['leakage_train_test']['profile_overlap']}",
+                f"Positive rate {r['checks']['imbalance']['positive_rate']:.2%}   minority share {r['checks']['imbalance']['minority_share']:.2%}",
+                "Degradation flags   " + ("; ".join(r["checks"]["degradation_flags"]) or "none"),
+                "Calibration flags   " + ("; ".join(r["checks"]["calibration_flags"]) or "none"),
+                f"Disparate impact ratio {r['fairness']['disparate_impact_ratio']:.3f}",
+                f"Equal opportunity gap {r['fairness']['equal_opportunity_gap']:+.2%}",
+                "Unadjusted group checks cannot establish fairness.",
+                "Decision remains HOLD pending contemporary out-of-time data.",
+            ],
+        ),
     ]
     for i, (heading, lines) in enumerate(pages, 1):
         pdf.setFillColorRGB(0.04, 0.15, 0.22)
@@ -69,10 +89,14 @@ def export(r):
         for j, line in enumerate(lines):
             pdf.drawString(36, 649 - 29 * j, line)
         pdf.drawString(
-            36, 28, f"UCI Credit Card Clients    /    Validation file    /    {i} of 2"
+            36, 28, f"UCI Credit Card Clients    /    Validation file    /    {i} of {len(pages)}"
         )
         pdf.showPage()
     pdf.save()
+    # Replace the 4-byte binary marker with ASCII of the same length so the
+    # report stays valid and text-safe for snapshot based publishing.
+    report = Path("reports/validation.pdf")
+    report.write_bytes(report.read_bytes().replace(b"%\x93\x8c\x8b\x9e", b"%....", 1))
     Path("reports/decision.md").write_text(
         "\n\n".join(
             "## " + title + "\n\n" + "\n".join("- " + line for line in lines)

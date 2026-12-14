@@ -1,8 +1,10 @@
-# AI Model Validation Toolkit · v2
+# AI Model Validation Toolkit - v2.0.0
 
-**Can boosted trees predict next-month credit card default more accurately than a logistic baseline?** On 6,093 held-out Taiwan accounts, XGBoost gained 0.0648 ROC AUC over logistic regression. The paired DeLong 95% interval was +0.0517 to +0.0778. The strongest probability accuracy came from CatBoost. The small differences between tree models do not establish a winner.
+[![Validate and deliver](https://github.com/ChrishA-tech/ai-model-validation-toolkit/actions/workflows/validation.yml/badge.svg)](https://github.com/ChrishA-tech/ai-model-validation-toolkit/actions/workflows/validation.yml)
 
-[Review PDF](reports/validation.pdf) · [Decision and findings](reports/decision.md) · [Machine-readable evidence](reports/risk.json) · [German benchmark](reports/REPORT.md) · [Releases](https://github.com/ChrishA-tech/ai-model-validation-toolkit/releases)
+**Can boosted trees predict next-month credit card default more accurately than a logistic baseline?** On 6,093 held-out Taiwan accounts, XGBoost gained 0.0648 ROC AUC over logistic regression. The paired DeLong 95% interval was +0.0517 to +0.0778 and the paired bootstrap interval was +0.0506 to +0.0773. The strongest probability accuracy came from CatBoost. The small differences between tree models do not establish a winner.
+
+[Review PDF](reports/validation.pdf) · [Decision and findings](reports/decision.md) · [Machine-readable evidence](reports/risk.json) · [German benchmark](reports/REPORT.md) · [Model card](docs/model-card.md) - [Risk register](docs/risk-register.md) - [Licence](LICENSE) - [Releases](https://github.com/ChrishA-tech/ai-model-validation-toolkit/releases)
 
 | Taiwan test | ROC AUC ↑ | KS ↑ | Brier ↓ | ECE ↓ |
 |---|---:|---:|---:|---:|
@@ -13,6 +15,7 @@
 | XGBoost | .7761 | .4161 | .1397 | .0137 |
 | XGBoost + Platt | .7761 | .4161 | .1399 | .0167 |
 | XGBoost + isotonic | 0.7750 | 0.4155 | 0.1398 | 0.0192 |
+| PyTorch MLP | .7686 | .4009 | .1424 | .0322 |
 
 ## Run the validation desk
 
@@ -37,20 +40,40 @@ Open http://127.0.0.1:8000 for the six dashboard views or /docs for FastAPI. The
 ## Model card and investigation
 
 - **Data.** [Yeh, Default of Credit Card Clients](https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients), UCI, CC BY 4.0. Original Taiwan archive, 30,000 accounts from 2005. Use 19 limit, repayment, bill and payment features. ID and demographics are excluded. PAY_0 is the most recent repayment status. BILL_AMT1 and PAY_AMT1 refer to the most recent statement and payment amounts.
-- **Leakage.** Group identical predictor vectors (817 repeat rows) before partitioning 17,954 train, 5,953 calibration and 6,093 test records. The split is random. An out-of-time claim would require later cohorts. DeLong assumes independent test observations, so dependence within repeated profiles could narrow the interval.
-- **Errors.** At an illustrative 30% cutoff XGBoost makes 592 false alarms and misses 661 defaults. Inspect the 10 most confident errors of each type with native exact TreeSHAP. The global plot averages absolute logit contributions over every test account. The ten equal-width reliability bins omit empty bins. The 30–40% bin averages 34.1% predicted versus 40.2% observed over 473 accounts. Neither calibration method is automatically promoted.
+- **Leakage.** Group identical predictor vectors (817 repeat rows) before partitioning 17,954 train, 5,953 calibration and 6,093 test records. The main split is random. A separate temporal proxy backtest trains on April to August 2005 features with a September delay label (PAY_0 of at least one month, 22.42% positive, 15,029 accounts) and tests on May to September features against October default (22.37% positive, 14,971 different accounts). XGBoost scored 0.7541 ROC AUC there against 0.7045 for logistic. The labels are related but not identical, so this is temporal stability evidence only. A true out-of-time claim still requires later cohorts. DeLong assumes independent test observations, so dependence within repeated profiles could narrow the interval.
+- **Errors.** At an illustrative 30% cutoff XGBoost makes 592 false alarms and misses 661 defaults. Inspect the 10 most confident errors of each type with native exact TreeSHAP. The global plot averages absolute logit contributions over every test account. The ten equal-width reliability bins omit empty bins. The 30-40% bin averages 34.1% predicted versus 40.2% observed over 473 accounts. Neither calibration method is automatically promoted.
 - **Sensitivity.** Scenario one cuts the latest payment by 30%. Scenario two adds one delay level to the nonnegative part of PAY_0. The combined scenario halves payment and adds two levels. Delays cap at eight. It changes 4,272 flags. This deliberately severe perturbation can create inconsistent histories and cannot forecast losses. CSI uses the same quantile PSI method for each feature. Ties collapse bins. Wasserstein is in feature units. Train/test drift measures sampling differences.
-- **Group checks.** The female/male low-risk selection ratio is 1.054. The opportunity difference among observed non-defaults is +2.26 percentage points. These descriptive comparisons require proxy review, intersectional analysis and uncertainty assessment.
+- **Group checks.** The female/male disparate impact ratio (low-risk selection) is 1.054. The equal opportunity gap among observed non-defaults is +2.26 percentage points. These descriptive comparisons require proxy review, intersectional analysis and uncertainty assessment.
 - **Separate checks.** [Groemping, South German Credit](https://archive.ics.uci.edu/dataset/522/south+german+credit), UCI, CC BY 4.0. A four-variable logistic sensitivity study uses term, transformed amount, instalment rate and credits. The 1,000 corrected records overlap the historical German sample. Never count them as independent replication.
 - **Monitoring.** US [unemployment](https://fred.stlouisfed.org/series/UNRATE), [effective federal funds rate](https://fred.stlouisfed.org/series/FEDFUNDS) and [card delinquency](https://fred.stlouisfed.org/series/DRCCLACBS) are external context. FRED sources are BLS and Federal Reserve Board. October 2025 unemployment is missing in the downloaded series. Historical blanks are retained, the latest reading must be present. No streaming borrowers.
 
-## Governance decision · HOLD
+## Error handling and error analysis
+
+Fail-closed checks run inside the pipeline and are recorded in the evidence file. Each one has a unit test.
+
+| Risk | Detection | Handling | Measured on this run |
+|---|---|---|---|
+| Data leakage | Identical profile hashes across splits | Raise before training | 0 overlap train/test and train/calibration |
+| Missing or corrupted records | Missing and non-finite cell count | Raise, never impute silently | 0 missing, 0 non-finite |
+| Schema change | Exact column names and order | Raise with expected and actual | 19 columns, 30,000 rows |
+| Duplicates | Repeated predictor profiles | Grouped before splitting, reported | 817 repeated rows |
+| Class imbalance | Minority share of target | Raise below 1% minority | 22.12% positive |
+| Unseen categories | Scoring categories absent from training | Raise with the offending values | Checked on categorical inputs |
+| API failure or timeout | Bounded retries with timeout and size cap | Raise after retries, keep prior snapshot | Covered by mocked timeout tests |
+| Performance degradation | AUC floor and drop versus baseline | Flag in evidence and report | No flags on this run |
+| Calibration deterioration | ECE ceiling, ECE rise, Brier rise | Flag in evidence and report | No flags on this run |
+| Invalid artefact | SHA-256 checksum of evidence | API returns 503, nothing served | Verified on every request |
+| Training-serving mismatch | Feature contract recorded in evidence | API refuses to serve on mismatch | 19 features, contract ok |
+
+Error analysis at the illustrative 30% cutoff: 592 false alarms and 661 missed defaults on 6,093 held-out accounts. The 30-40% reliability bin averages 34.1% predicted against 40.2% observed over 473 accounts, so mid-range probabilities run low. The PyTorch challenger ranks well (0.7686 AUC) but calibrates worse than the trees (ECE 0.0322), and an earlier class-weighted variant reached 0.7743 AUC with ECE 0.1989, which is why class weighting was removed. The temporal proxy backtest drops XGBoost AUC from 0.7761 to 0.7541, consistent with drift between the September delay label and October default.
+
+## Governance decision - HOLD
 
 The model inventory, reproducible challenge, limitations and open actions illustrate model risk practices discussed in PRA SS1/23 and historical US SR 11-7 guidance. Check current supervisory requirements independently. This is a self-review with no regulatory attestation. No independent sign-off exists. Basel capital and IFRS 9 expected credit loss require additional evidence including horizon-specific PD, exposure, loss severity and scenario assumptions.
 
----
+***
 
-## Original German benchmark · v1
+## Original German benchmark - v1
 
 **Does a more complex classifier improve credit risk decisions?** On this historical benchmark the forest misses three fewer bad cases but raises 31 additional false alarms. Under the dataset's 5:1 cost assumption, the logistic model saves 16 cost units. Neither model is approved for lending.
 

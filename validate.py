@@ -228,7 +228,7 @@ def run(out):
     report = f"""# Credit model validation
 
 **Research only · No approval for lending**
-Review flags — {", ".join(flags) or "none under illustrative thresholds"}.
+Review flags - {", ".join(flags) or "none under illustrative thresholds"}.
 
 UCI Statlog German Credit · 700 development / 300 held out · seed {SEED} · {y.sum()} bad labels in test.
 The target is the historical bad-credit class. No default horizon is available.
@@ -280,7 +280,7 @@ Largest absolute bin gap = {abs(worst["mean"] - worst["observed"]):.1%} (n={wors
 Mean background log-odds {base:.3f}. Largest mean absolute contributions across held-out cases, in log-odds:
 
 """
-    report += "".join(f"- {key} — {v:.3f}\n" for key, v in drivers.items())
+    report += "".join(f"- {key} - {v:.3f}\n" for key, v in drivers.items())
     report += f"""
 [Local explanations](shap.csv) reconstruct all 300 logits. Interventional SHAP ignores feature dependence and cannot imply causality.
 

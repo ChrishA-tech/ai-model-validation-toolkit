@@ -21,6 +21,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import DMatrix, XGBClassifier
 
+import checks
 from sources import DATA, fetch, macro
 from validate import psi
 
@@ -189,6 +190,106 @@ def south():
     return dict(n=len(b), **assess(y[b], model.predict_proba(x.iloc[b])[:, 1]))
 
 
+def torch_scores(x, y, tr, te):
+    """Fixed small MLP challenger. CPU only, single thread, seeded."""
+    import torch
+    from torch import nn
+
+    torch.manual_seed(217)
+    torch.set_num_threads(1)
+    scaler = StandardScaler().fit(x.iloc[tr])
+    train = torch.tensor(scaler.transform(x.iloc[tr]), dtype=torch.float32)
+    test = torch.tensor(scaler.transform(x.iloc[te]), dtype=torch.float32)
+    labels = torch.tensor(y[tr], dtype=torch.float32)
+    if not torch.isfinite(train).all() or not torch.isfinite(test).all():
+        raise ValueError("Non-finite input to PyTorch challenger")
+    net = nn.Sequential(
+        nn.Linear(train.shape[1], 32),
+        nn.ReLU(),
+        nn.Dropout(0.2),
+        nn.Linear(32, 16),
+        nn.ReLU(),
+        nn.Linear(16, 1),
+    )
+    # No class weighting: it inflates probabilities and breaks calibration.
+    loss_fn = nn.BCEWithLogitsLoss()
+    optimiser = torch.optim.Adam(net.parameters(), lr=0.001, weight_decay=0.0001)
+    generator = torch.Generator().manual_seed(217)
+    net.train()
+    for _ in range(30):
+        order = torch.randperm(len(train), generator=generator)
+        for start in range(0, len(train), 256):
+            idx = order[start : start + 256]
+            optimiser.zero_grad()
+            loss = loss_fn(net(train[idx]).ravel(), labels[idx])
+            if not torch.isfinite(loss):
+                raise ValueError("PyTorch challenger loss diverged")
+            loss.backward()
+            optimiser.step()
+    net.eval()
+    with torch.no_grad():
+        scores = torch.sigmoid(net(test).ravel()).numpy().astype(float)
+    if not np.isfinite(scores).all():
+        raise ValueError("PyTorch challenger produced invalid scores")
+    return scores
+
+
+def temporal(x, y):
+    """Out-of-time proxy backtest on the monthly feature windows.
+
+    Train snapshot uses April to August 2005 features and a September
+    delay label (PAY_0 of at least one month). Test snapshot uses May
+    to September features and the October default label. Accounts are
+    split in half so no account appears on both sides. The two labels
+    are related but not identical, so this is a temporal stability
+    check, not a like-for-like out-of-time validation.
+    """
+    early = ["LIMIT_BAL", *[f"PAY_{i}" for i in range(2, 7)],
+             *[f"BILL_AMT{i}" for i in range(2, 7)],
+             *[f"PAY_AMT{i}" for i in range(2, 7)]]
+    late = ["LIMIT_BAL", "PAY_0", *[f"PAY_{i}" for i in range(2, 6)],
+            *[f"BILL_AMT{i}" for i in range(1, 6)],
+            *[f"PAY_AMT{i}" for i in range(1, 6)]]
+    delay = (x.PAY_0 >= 1).to_numpy().astype(int)
+    hashes = pd.util.hash_pandas_object(x[late], index=False)
+    a, b = next(
+        GroupShuffleSplit(n_splits=1, test_size=0.5, random_state=217).split(
+            x, groups=hashes
+        )
+    )
+    checks.leakage(hashes.iloc[a], hashes.iloc[b])
+    model = XGBClassifier(
+        random_state=217, n_estimators=100, n_jobs=1, max_depth=4,
+        learning_rate=0.07,
+    ).fit(x[early].iloc[a].to_numpy(), delay[a])
+    scores = model.predict_proba(x[late].iloc[b].to_numpy())[:, 1]
+    baseline = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
+    baseline.fit(x[early].iloc[a].to_numpy(), delay[a])
+    base_scores = baseline.predict_proba(x[late].iloc[b].to_numpy())[:, 1]
+    return {
+        "train_n": int(len(a)),
+        "test_n": int(len(b)),
+        "train_positive_rate": float(delay[a].mean()),
+        "test_positive_rate": float(y[b].mean()),
+        "xgboost": assess(y[b], scores),
+        "logistic": assess(y[b], base_scores),
+        "label_note": "September delay proxy train label, October default test label",
+    }
+
+
+def bootstrap(y, a, b, replicates=1000):
+    """Paired percentile interval for the AUC difference b minus a."""
+    rng = np.random.default_rng(217)
+    samples = []
+    for _ in range(replicates):
+        idx = rng.integers(len(y), size=len(y))
+        if np.unique(y[idx]).size == 2:
+            samples.append(roc_auc_score(y[idx], b[idx]) - roc_auc_score(y[idx], a[idx]))
+    if len(samples) < 0.95 * replicates:
+        raise ValueError("Insufficient valid bootstrap replicates")
+    return [float(v) for v in np.quantile(samples, [0.025, 0.975])]
+
+
 def shift(a, b):
     return {
         "ks": float(ks_2samp(a, b, method="asymp").statistic),
@@ -222,6 +323,7 @@ def run(refresh=False):
     for name, model in models.items():
         model.fit(x.iloc[tr], y[tr])
         scores[name] = model.predict_proba(test)[:, 1].astype(float)
+    scores["PyTorch"] = torch_scores(x, y, tr, te)
     margin = lambda f: tree.predict(f, output_margin=True).reshape(-1, 1)
     mc, mt = margin(x.iloc[ca]), margin(test)
     scores["Platt"] = LogisticRegression().fit(mc, y[ca]).predict_proba(mt)[:, 1]
@@ -273,6 +375,22 @@ def run(refresh=False):
             **shift(p, q),
         )
     drift = {k: shift(x.iloc[tr][k], test[k]) for k in FEATURES}
+    hashes = pd.util.hash_pandas_object(x, index=False)
+    audit = {
+        "schema": checks.schema(x, FEATURES),
+        "missing_corrupt": checks.missing_corrupt(x),
+        "duplicates": checks.duplicates(x),
+        "imbalance": checks.imbalance(y),
+        "leakage_train_test": checks.leakage(hashes.iloc[tr], hashes.iloc[te]),
+        "leakage_train_calibration": checks.leakage(hashes.iloc[tr], hashes.iloc[ca]),
+        "serving_contract": checks.serving_contract(list(test.columns), FEATURES),
+        "degradation_flags": checks.degradation(
+            metrics["Logistic"], metrics["XGBoost"]
+        ),
+        "calibration_flags": checks.calibration_deterioration(
+            metrics["Logistic"], metrics["XGBoost"]
+        ),
+    }
     result = {
         "sizes": list(map(len, [tr, ca, te])),
         "duplicates": int(x.duplicated().sum()),
@@ -280,6 +398,14 @@ def run(refresh=False):
         "observed": float(yt.mean()),
         "metrics": metrics,
         "delong": delong(yt, p, scores["Logistic"]),
+        "bootstrap_auc_ci": bootstrap(yt, scores["Logistic"], p),
+        "temporal": temporal(x, y),
+        "checks": audit,
+        "fairness": {
+            "disparate_impact_ratio": w["low"] / m["low"],
+            "equal_opportunity_gap": w["opportunity"] - m["opportunity"],
+            "note": "Female versus male at 30 percent cutoff, unadjusted",
+        },
         "groups": groups,
         "ratio": w["low"] / m["low"],
         "gap": w["opportunity"] - m["opportunity"],

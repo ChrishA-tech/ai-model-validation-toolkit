@@ -129,7 +129,7 @@ def invalid(self, p):
 
 for i in range(20):
     attach(f"case_{i}", lambda self, i=i: case(self, i))
-for k in ["XGBoost", "CatBoost", "LightGBM", "Forest", "Logistic", "Isotonic", "Platt"]:
+for k in ["XGBoost", "CatBoost", "LightGBM", "Forest", "Logistic", "Isotonic", "Platt", "PyTorch"]:
     attach(k, lambda self, k=k: metric(self, k))
 for i, p in enumerate([[1], [0, -0.1], [0, 1.1], [0, np.nan], [np.inf, 0]]):
     attach(f"invalid_{i}", lambda self, p=p: invalid(self, p))

@@ -19,14 +19,22 @@ def read():
         ):
             raise ValueError("Checksum mismatch")
         data = json.loads(raw)
-        if sum(data["sizes"]) != 30000 or len(data["metrics"]) != 7:
+        if sum(data["sizes"]) != 30000 or len(data["metrics"]) != 8:
             raise ValueError("Bad evidence")
+        if not data["checks"]["serving_contract"]["contract_ok"]:
+            raise ValueError("Training-serving contract failed")
         return data
     except (OSError, ValueError, TypeError, KeyError):
         logging.getLogger(__name__).exception("Evidence unavailable")
         raise HTTPException(
             503, "Validation evidence unavailable. Rebuild with risk.py."
         ) from None
+
+
+@app.get("/api/health")
+def health():
+    read()
+    return {"status": "ok", "version": "2.0.0", "evidence": "verified"}
 
 
 @app.get("/api/review")

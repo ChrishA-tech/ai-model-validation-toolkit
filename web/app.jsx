@@ -129,6 +129,31 @@ function App({ d }) {
                 <small>Mean absolute TreeSHAP · log-odds</small>
               </Card>
             </section>
+            <Card title="Temporal proxy backtest">
+              <p>
+                Train on April to August features with a September delay
+                label ({d.temporal.train_n} accounts), test on May to
+                September features against October default (
+                {d.temporal.test_n} different accounts). Related labels,
+                not identical, so stability evidence only.
+              </p>
+              <Table
+                cols={["Model", "Temporal AUC", "Brier"]}
+                rows={[
+                  ["XGBoost", fmt(d.temporal.xgboost.auc), fmt(d.temporal.xgboost.brier)],
+                  ["Logistic", fmt(d.temporal.logistic.auc), fmt(d.temporal.logistic.brier)],
+                ]}
+              />
+              <p>
+                Bootstrap AUC gain interval {fmt(d.bootstrap_auc_ci[0])} to{" "}
+                {fmt(d.bootstrap_auc_ci[1])}. Error checks:{" "}
+                {d.checks.missing_corrupt.missing} missing cells,{" "}
+                {d.checks.leakage_train_test.profile_overlap} split profile
+                overlap, degradation flags{" "}
+                {d.checks.degradation_flags.length}, calibration flags{" "}
+                {d.checks.calibration_flags.length}.
+              </p>
+            </Card>
             <Card title="Threshold explorer">
               <label>
                 High-risk cutoff {t}%{" "}
@@ -185,7 +210,7 @@ function App({ d }) {
                   </circle>
                 ))}
               </svg>
-              Predicted (x) and observed (y), both 0–100%. Dashed line shows
+              Predicted (x) and observed (y), both 0-100%. Dashed line shows
               perfect calibration.
             </Card>
             <Card title={"ECE " + fmt(m.ece)}>
@@ -280,7 +305,7 @@ function App({ d }) {
               ])}
             />
             <p>
-              Female-to-male selection ratio {fmt(d.ratio)}. Difference in
+              Female-to-male disparate impact ratio {fmt(d.fairness.disparate_impact_ratio)}. Equal opportunity gap, the difference in
               low-risk classification among non-defaults{" "}
               {(100 * d.gap).toFixed(2)} percentage points. Unadjusted
               historical estimates cannot establish fairness.
@@ -289,15 +314,22 @@ function App({ d }) {
         )}
         {tab === 5 && (
           <section>
-            <Card title="Open high-priority findings">
-              <p>Data owner · Obtain contemporary out-of-time labels.</p>
+            <Card title="Findings and remediation tracker">
+              <Table
+                cols={["Finding", "Severity", "Owner", "Status"]}
+                rows={[
+                  ["No contemporary out-of-time labels", "High", "Data owner", "Open"],
+                  ["No independent sign-off", "High", "Validator", "Open"],
+                  ["Fairness evidence descriptive only", "High", "Compliance", "Open"],
+                  ["Mid-range calibration runs low", "Medium", "Developer", "Open"],
+                  ["Stress scenarios synthetic", "Medium", "Validator", "Open"],
+                  ["PyTorch calibration weaker", "Low", "Developer", "Monitoring"],
+                ]}
+              />
               <p>
-                Independent validator · Challenge the stress assumptions and
-                calibration.
-              </p>
-              <p>
-                Compliance · Investigate proxy effects and error costs before
-                considering use.
+                Decision HOLD. Full register in docs/risk-register.md.
+                Alignment awareness only for PRA SS1/23 and SR 11-7, no
+                compliance claim.
               </p>
             </Card>
             <Card title="US context only">

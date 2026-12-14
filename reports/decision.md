@@ -9,6 +9,7 @@
 - Forest                       0.7749    0.4194    0.5497    0.1399    0.0099
 - LightGBM                     0.7689    0.4044    0.5379    0.1414    0.0175
 - CatBoost                     0.7754    0.4275    0.5507    0.1394    0.0148
+- PyTorch                      0.7686    0.4009    0.5372    0.1424    0.0322
 - Platt                        0.7761    0.4161    0.5522    0.1399    0.0167
 - Isotonic                     0.7750    0.4155    0.5499    0.1398    0.0192
 - Paired DeLong vs logistic   +0.0648   95% CI [0.0517, 0.0778]   p=2.43e-22
@@ -38,3 +39,21 @@
 - HIGH   Compliance   Review proxy effects, subgroup errors and threshold costs.
 - No horizon beyond one month, loss severity or exposure estimates available.
 - This study cannot support IFRS 9 provisioning or regulatory capital.
+
+## Error analysis and temporal check
+
+- Bootstrap AUC gain vs logistic   95% CI [0.0506, 0.0773]
+- Temporal proxy backtest   train 15029   test 14971
+- Temporal XGBoost AUC 0.7541   logistic AUC 0.7045
+- Train label is September delay, test label is October default.
+- Related labels, not identical. Stability evidence only.
+- Schema rows 30000   columns 19
+- Missing cells 0   non-finite 0
+- Repeated profiles 817   split overlap 0
+- Positive rate 22.12%   minority share 22.12%
+- Degradation flags   none
+- Calibration flags   none
+- Disparate impact ratio 1.054
+- Equal opportunity gap +2.26%
+- Unadjusted group checks cannot establish fairness.
+- Decision remains HOLD pending contemporary out-of-time data.
