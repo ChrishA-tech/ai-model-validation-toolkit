@@ -54,6 +54,12 @@ def export(r):
             "Error analysis and temporal check",
             [
                 f"Bootstrap AUC gain vs logistic   95% CI [{r['bootstrap_auc_ci'][0]:.4f}, {r['bootstrap_auc_ci'][1]:.4f}]",
+                f"Repeated grouped splits   {r['repeated_splits']['repeats']} repeats   overlap {r['repeated_splits']['profile_overlap_max']}",
+                f"XGBoost AUC mean {r['repeated_splits']['models']['XGBoost']['auc']['mean']:.4f}   sd {r['repeated_splits']['models']['XGBoost']['auc']['sd']:.4f}",
+                f"AUC gain mean {r['repeated_splits']['auc_gain_xgboost_minus_logistic']['mean']:+.4f}   95% CI [{r['repeated_splits']['auc_gain_xgboost_minus_logistic']['ci95'][0]:+.4f}, {r['repeated_splits']['auc_gain_xgboost_minus_logistic']['ci95'][1]:+.4f}]",
+                f"TensorFlow AUC {r['metrics']['TensorFlow']['auc']:.4f}   ECE {r['tensorflow_checks']['calibration']['ece']:.4f}   Brier {r['tensorflow_checks']['calibration']['brier']:.4f}",
+                f"TensorFlow score PSI train to test {r['tensorflow_checks']['score_drift_train_to_test']['psi']:.4f}",
+                f"TensorFlow disparate impact {r['tensorflow_checks']['fairness']['disparate_impact_ratio']:.3f}   opportunity gap {r['tensorflow_checks']['fairness']['equal_opportunity_gap']:+.2%}",
                 f"Temporal proxy backtest   train {r['temporal']['train_n']}   test {r['temporal']['test_n']}",
                 f"Temporal XGBoost AUC {r['temporal']['xgboost']['auc']:.4f}   logistic AUC {r['temporal']['logistic']['auc']:.4f}",
                 "Train label is September delay, test label is October default.",

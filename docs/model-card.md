@@ -4,10 +4,10 @@
 
 | Field | Detail |
 |---|---|
-| Version | v2.0.0 |
+| Version | v2.1.0 |
 | Decision | HOLD - research only, no operational use |
 | Reference model | XGBoost, fixed specification set before test evaluation |
-| Challengers | Logistic regression, random forest, LightGBM, CatBoost, PyTorch MLP |
+| Challengers | Logistic regression, random forest, LightGBM, CatBoost, PyTorch MLP, TensorFlow MLP |
 | Calibration variants | Platt scaling and isotonic regression on a separate calibration split |
 | Owner | Chrish |
 | Independent validator | None yet - open action |
@@ -34,7 +34,10 @@ month, no exposure at default and no loss given default are available.
 
 Each dataset is validated independently. Results are never pooled
 across countries, and the two German datasets overlap historically so
-neither replicates the other. FRED series never enter borrower models.
+neither replicates the other. FRED series never enter borrower models. FRED is live fetched at
+run time only with the refresh flag and the retrieval time is
+recorded in the evidence file. The credit datasets are historical
+research data, not real time.
 
 ## Method
 
@@ -63,6 +66,7 @@ neither replicates the other. FRED series never enter borrower models.
 | CatBoost | 0.7754 | 0.4275 | 0.1394 | 0.0148 |
 | XGBoost | 0.7761 | 0.4161 | 0.1397 | 0.0137 |
 | PyTorch MLP | 0.7686 | 0.4009 | 0.1424 | 0.0322 |
+| TensorFlow MLP | 0.7712 | 0.4033 | 0.1416 | 0.0236 |
 | XGBoost with Platt | 0.7761 | 0.4161 | 0.1399 | 0.0167 |
 | XGBoost with isotonic | 0.7750 | 0.4155 | 0.1398 | 0.0192 |
 
@@ -70,6 +74,14 @@ XGBoost minus logistic AUC is +0.0648, DeLong 95% interval +0.0517 to
 +0.0778, bootstrap 95% interval +0.0506 to +0.0773. Small differences
 between tree models do not establish a winner. Temporal proxy AUC is
 0.7541 for XGBoost and 0.7045 for logistic.
+
+TensorFlow challenger checks: train to test score PSI 0.0022, KS
+0.0131, disparate impact ratio 1.067, equal opportunity gap +3.14
+percentage points at a 30% cutoff, unadjusted. Ten repeated grouped
+splits give XGBoost AUC mean 0.7786 (sd 0.0044, interval 0.7759 to
+0.7813), logistic mean 0.7215 (sd 0.0107), CatBoost mean 0.7768 and
+LightGBM mean 0.7740. Paired gain mean is +0.0572, interval +0.0509
+to +0.0634, with 0 profile overlap and 0 failed repeats.
 
 At an illustrative 30% cutoff: 592 false alarms, 661 missed defaults.
 Female to male disparate impact ratio 1.054, equal opportunity gap

@@ -4,7 +4,9 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -59,7 +61,7 @@ def load():
     return df[FEATURES], df.iloc[:, -1].to_numpy(), df.SEX.to_numpy()
 
 
-def split(x, y):
+def split(x, y, seed=217):
     if (
         list(x) != FEATURES
         or not np.isfinite(x).all().all()
@@ -72,7 +74,7 @@ def split(x, y):
 
     def partition(idx, fraction):
         a, b = next(
-            GroupShuffleSplit(n_splits=1, test_size=fraction, random_state=217).split(
+            GroupShuffleSplit(n_splits=1, test_size=fraction, random_state=seed).split(
                 idx, groups=groups.iloc[idx]
             )
         )
@@ -234,6 +236,97 @@ def torch_scores(x, y, tr, te):
     return scores
 
 
+def _load_tensorflow():
+    os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+    try:
+        import tensorflow as tf
+    except ImportError as exc:
+        raise RuntimeError(
+            "TensorFlow challenger unavailable: install tensorflow-cpu "
+            "from requirements.txt"
+        ) from exc
+    return tf
+
+
+def _validate_weights(weights):
+    if not weights or not all(np.isfinite(np.asarray(w)).all() for w in weights):
+        raise ValueError("TensorFlow challenger artefact has invalid weights")
+    return True
+
+
+def tensorflow_predictor(x, y, tr, seed=217, epochs=30):
+    """Fixed small Keras MLP challenger. CPU only, seeded.
+
+    Mirrors the PyTorch challenger scale and training settings so the
+    framework comparison is like for like. Returns a predict function
+    that validates inputs, weights and outputs on every call.
+    """
+    scaler = StandardScaler().fit(x.iloc[tr])
+    train = scaler.transform(x.iloc[tr]).astype(np.float32)
+    if not np.isfinite(train).all():
+        raise ValueError("Non-finite input to TensorFlow challenger")
+    tf = _load_tensorflow()
+    tf.keras.utils.set_random_seed(seed)
+    tf.config.threading.set_intra_op_parallelism_threads(1)
+    tf.config.threading.set_inter_op_parallelism_threads(1)
+    try:
+        tf.config.experimental.enable_op_determinism()
+    except Exception:
+        pass
+    keras = tf.keras
+    net = keras.Sequential(
+        [
+            keras.Input(shape=(train.shape[1],)),
+            keras.layers.Dense(
+                32, activation="relu", kernel_regularizer=keras.regularizers.l2(0.0001)
+            ),
+            keras.layers.Dropout(0.2),
+            keras.layers.Dense(
+                16, activation="relu", kernel_regularizer=keras.regularizers.l2(0.0001)
+            ),
+            keras.layers.Dense(1, activation="sigmoid"),
+        ]
+    )
+    # No class weighting: it inflates probabilities and breaks calibration.
+    net.compile(
+        optimizer=keras.optimizers.Adam(learning_rate=0.001),
+        loss="binary_crossentropy",
+    )
+    history = net.fit(
+        train,
+        y[tr].astype(np.float32),
+        epochs=epochs,
+        batch_size=256,
+        shuffle=True,
+        verbose=0,
+    )
+    losses = history.history.get("loss", [])
+    if not losses or not np.isfinite(losses).all():
+        raise ValueError("TensorFlow challenger loss diverged")
+    _validate_weights(net.get_weights())
+
+    def predict(frame):
+        _validate_weights(net.get_weights())
+        values = scaler.transform(frame).astype(np.float32)
+        if not np.isfinite(values).all():
+            raise ValueError("Non-finite input to TensorFlow challenger")
+        scores = net.predict(values, batch_size=1024, verbose=0).ravel().astype(float)
+        if (
+            len(scores) != len(frame)
+            or not np.isfinite(scores).all()
+            or scores.min() < 0
+            or scores.max() > 1
+        ):
+            raise ValueError("TensorFlow challenger produced invalid scores")
+        return scores
+
+    return predict
+
+
+def tensorflow_scores(x, y, tr, te, seed=217, epochs=30):
+    return tensorflow_predictor(x, y, tr, seed=seed, epochs=epochs)(x.iloc[te])
+
+
 def temporal(x, y):
     """Out-of-time proxy backtest on the monthly feature windows.
 
@@ -290,6 +383,112 @@ def bootstrap(y, a, b, replicates=1000):
     return [float(v) for v in np.quantile(samples, [0.025, 0.975])]
 
 
+def _summary(values):
+    values = np.asarray(values, dtype=float)
+    mean = float(values.mean())
+    sd = float(values.std(ddof=1)) if len(values) > 1 else 0.0
+    half = 1.96 * sd / np.sqrt(len(values)) if len(values) > 1 else 0.0
+    return {
+        "mean": mean,
+        "sd": sd,
+        "ci95": [mean - half, mean + half],
+        "min": float(values.min()),
+        "max": float(values.max()),
+        "n": int(len(values)),
+    }
+
+
+def repeated_splits(x, y, repeats=10, factories=None):
+    """Repeated grouped splits for split-choice uncertainty.
+
+    Each repeat re-partitions with a new seed using the same grouped
+    train, calibration and test proportions as the main split, trains
+    on the train part only and scores the test part. Identical
+    profiles never straddle train and test. A failed repeat is
+    recorded in failures, never silently dropped. This complements
+    the held-out, bootstrap and DeLong results, it does not replace
+    them.
+    """
+    if repeats < 2:
+        raise ValueError("Repeated splits need at least 2 repeats")
+    if factories is None:
+        opts = {"random_state": 217, "n_estimators": 100, "n_jobs": 1}
+        factories = {
+            "Logistic": lambda: make_pipeline(
+                StandardScaler(), LogisticRegression(max_iter=1000)
+            ),
+            "XGBoost": lambda: XGBClassifier(
+                **opts, max_depth=4, learning_rate=0.07
+            ),
+            "CatBoost": lambda: CatBoostClassifier(
+                iterations=100,
+                random_seed=217,
+                thread_count=1,
+                verbose=False,
+                allow_writing_files=False,
+            ),
+            "LightGBM": lambda: LGBMClassifier(**opts, verbosity=-1),
+        }
+    hashes = pd.util.hash_pandas_object(x, index=False)
+    per_model = {name: {"auc": [], "brier": []} for name in factories}
+    gains = []
+    failures = []
+    overlaps = []
+    sizes = []
+    for repeat in range(repeats):
+        seed = 217 + repeat
+        tr, ca, te = split(x, y, seed=seed)
+        overlaps.append(
+            checks.leakage(hashes.iloc[tr], hashes.iloc[te])["profile_overlap"]
+        )
+        sizes.append([len(tr), len(ca), len(te)])
+        repeat_auc = {}
+        for name, factory in factories.items():
+            try:
+                model = factory()
+                model.fit(x.iloc[tr], y[tr])
+                scores = model.predict_proba(x.iloc[te])[:, 1].astype(float)
+                measured = assess(y[te], scores)
+            except Exception as exc:
+                failures.append(
+                    {"repeat": repeat, "seed": seed, "model": name, "error": str(exc)}
+                )
+                continue
+            per_model[name]["auc"].append(measured["auc"])
+            per_model[name]["brier"].append(measured["brier"])
+            repeat_auc[name] = measured["auc"]
+        if "XGBoost" in repeat_auc and "Logistic" in repeat_auc:
+            gains.append(repeat_auc["XGBoost"] - repeat_auc["Logistic"])
+    for name, values in per_model.items():
+        if len(values["auc"]) < max(2, int(0.8 * repeats)):
+            raise ValueError(
+                f"Repeated splits: {name} succeeded in only "
+                f"{len(values['auc'])} of {repeats} repeats"
+            )
+    if len(gains) < 2:
+        raise ValueError("Repeated splits: insufficient paired AUC gains")
+    return {
+        "repeats": repeats,
+        "seeds": [217 + i for i in range(repeats)],
+        "sizes_first_repeat": sizes[0],
+        "profile_overlap_max": int(max(overlaps)),
+        "models": {
+            name: {
+                "auc": _summary(values["auc"]),
+                "brier": _summary(values["brier"]),
+                "auc_values": [float(v) for v in values["auc"]],
+            }
+            for name, values in per_model.items()
+        },
+        "auc_gain_xgboost_minus_logistic": _summary(gains),
+        "failures": failures,
+        "note": (
+            "Grouped splits, train part only, complements held-out, "
+            "bootstrap and DeLong results"
+        ),
+    }
+
+
 def shift(a, b):
     return {
         "ks": float(ks_2samp(a, b, method="asymp").statistic),
@@ -324,6 +523,9 @@ def run(refresh=False):
         model.fit(x.iloc[tr], y[tr])
         scores[name] = model.predict_proba(test)[:, 1].astype(float)
     scores["PyTorch"] = torch_scores(x, y, tr, te)
+    tf_predict = tensorflow_predictor(x, y, tr)
+    scores["TensorFlow"] = tf_predict(test)
+    tf_train_scores = tf_predict(x.iloc[tr])
     margin = lambda f: tree.predict(f, output_margin=True).reshape(-1, 1)
     mc, mt = margin(x.iloc[ca]), margin(test)
     scores["Platt"] = LogisticRegression().fit(mc, y[ca]).predict_proba(mt)[:, 1]
@@ -358,6 +560,11 @@ def run(refresh=False):
         for code, name in [(1, "Male"), (2, "Female")]
     }
     m, w = groups.values()
+    tf_groups = {
+        name: rates(yt[sex[te] == code], scores["TensorFlow"][sex[te] == code])
+        for code, name in [(1, "Male"), (2, "Female")]
+    }
+    tm, tw = tf_groups.values()
     scenarios = {}
     for name, factor, delay in [
         ("Payment squeeze", 0.7, 0),
@@ -399,6 +606,41 @@ def run(refresh=False):
         "metrics": metrics,
         "delong": delong(yt, p, scores["Logistic"]),
         "bootstrap_auc_ci": bootstrap(yt, scores["Logistic"], p),
+        "repeated_splits": repeated_splits(x, y, repeats=10),
+        "tensorflow_checks": {
+            "calibration": {
+                "ece": metrics["TensorFlow"]["ece"],
+                "brier": metrics["TensorFlow"]["brier"],
+                "bins": metrics["TensorFlow"]["bins"],
+                "worst_bin_gap": max(
+                    abs(a - b) for a, b, n in metrics["TensorFlow"]["bins"]
+                ),
+            },
+            "score_drift_train_to_test": shift(tf_train_scores, scores["TensorFlow"]),
+            "fairness": {
+                "groups": tf_groups,
+                "disparate_impact_ratio": tw["low"] / tm["low"],
+                "equal_opportunity_gap": tw["opportunity"] - tm["opportunity"],
+                "note": "Female versus male at 30 percent cutoff, unadjusted",
+            },
+            "degradation_flags": checks.degradation(
+                metrics["Logistic"], metrics["TensorFlow"]
+            ),
+            "calibration_flags": checks.calibration_deterioration(
+                metrics["Logistic"], metrics["TensorFlow"]
+            ),
+        },
+        "provenance": {
+            "taiwan": "Historical research data, Taiwan 2005 cohort, UCI dataset 350, not real time",
+            "south_german": "Historical research data, UCI dataset 522, not real time",
+            "fred": (
+                "Live fetched from FRED at run time, retrieved "
+                + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                + ", latest observation dates in fred field, context only"
+                if refresh
+                else "Committed FRED snapshot, latest observation dates in fred field, context only"
+            ),
+        },
         "temporal": temporal(x, y),
         "checks": audit,
         "fairness": {

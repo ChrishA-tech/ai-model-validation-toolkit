@@ -1,4 +1,4 @@
-# AI Model Validation Toolkit - v2.0.0
+# AI Model Validation Toolkit - v2.1.0
 
 [![Validate and deliver](https://github.com/ChrishA-tech/ai-model-validation-toolkit/actions/workflows/validation.yml/badge.svg)](https://github.com/ChrishA-tech/ai-model-validation-toolkit/actions/workflows/validation.yml)
 
@@ -16,6 +16,7 @@
 | XGBoost + Platt | .7761 | .4161 | .1399 | .0167 |
 | XGBoost + isotonic | 0.7750 | 0.4155 | 0.1398 | 0.0192 |
 | PyTorch MLP | .7686 | .4009 | .1424 | .0322 |
+| TensorFlow MLP | .7712 | .4033 | .1416 | .0236 |
 
 ## Run the validation desk
 
@@ -43,9 +44,11 @@ Open http://127.0.0.1:8000 for the six dashboard views or /docs for FastAPI. The
 - **Leakage.** Group identical predictor vectors (817 repeat rows) before partitioning 17,954 train, 5,953 calibration and 6,093 test records. The main split is random. A separate temporal proxy backtest trains on April to August 2005 features with a September delay label (PAY_0 of at least one month, 22.42% positive, 15,029 accounts) and tests on May to September features against October default (22.37% positive, 14,971 different accounts). XGBoost scored 0.7541 ROC AUC there against 0.7045 for logistic. The labels are related but not identical, so this is temporal stability evidence only. A true out-of-time claim still requires later cohorts. DeLong assumes independent test observations, so dependence within repeated profiles could narrow the interval.
 - **Errors.** At an illustrative 30% cutoff XGBoost makes 592 false alarms and misses 661 defaults. Inspect the 10 most confident errors of each type with native exact TreeSHAP. The global plot averages absolute logit contributions over every test account. The ten equal-width reliability bins omit empty bins. The 30-40% bin averages 34.1% predicted versus 40.2% observed over 473 accounts. Neither calibration method is automatically promoted.
 - **Sensitivity.** Scenario one cuts the latest payment by 30%. Scenario two adds one delay level to the nonnegative part of PAY_0. The combined scenario halves payment and adds two levels. Delays cap at eight. It changes 4,272 flags. This deliberately severe perturbation can create inconsistent histories and cannot forecast losses. CSI uses the same quantile PSI method for each feature. Ties collapse bins. Wasserstein is in feature units. Train/test drift measures sampling differences.
+- **TensorFlow challenger.** A seeded Keras MLP with the same 19 to 32 to 16 shape, split and feature contract as the PyTorch challenger scored 0.7712 ROC AUC, KS 0.4033, Brier 0.1416 and ECE 0.0236. Train to test score PSI is 0.0022, KS 0.0131. At a 30% cutoff the female to male disparate impact ratio is 1.067 and the equal opportunity gap is +3.14 percentage points, both unadjusted. Reliability bins are in the evidence file and dashboard calibration view.
+- **Repeated grouped splits.** Ten repeats with new grouped partitions, profile overlap 0 in every repeat, train part only. XGBoost AUC mean 0.7786, sd 0.0044, 95% interval 0.7759 to 0.7813. Logistic AUC mean 0.7215, sd 0.0107, interval 0.7148 to 0.7281. CatBoost mean 0.7768, LightGBM mean 0.7740. Paired XGBoost minus logistic gain mean +0.0572, sd 0.0101, interval +0.0509 to +0.0634. This measures split-choice uncertainty and complements the held-out, bootstrap and DeLong results.
 - **Group checks.** The female/male disparate impact ratio (low-risk selection) is 1.054. The equal opportunity gap among observed non-defaults is +2.26 percentage points. These descriptive comparisons require proxy review, intersectional analysis and uncertainty assessment.
 - **Separate checks.** [Groemping, South German Credit](https://archive.ics.uci.edu/dataset/522/south+german+credit), UCI, CC BY 4.0. A four-variable logistic sensitivity study uses term, transformed amount, instalment rate and credits. The 1,000 corrected records overlap the historical German sample. Never count them as independent replication.
-- **Monitoring.** US [unemployment](https://fred.stlouisfed.org/series/UNRATE), [effective federal funds rate](https://fred.stlouisfed.org/series/FEDFUNDS) and [card delinquency](https://fred.stlouisfed.org/series/DRCCLACBS) are external context. FRED sources are BLS and Federal Reserve Board. October 2025 unemployment is missing in the downloaded series. Historical blanks are retained, the latest reading must be present. No streaming borrowers.
+- **Monitoring.** US [unemployment](https://fred.stlouisfed.org/series/UNRATE), [effective federal funds rate](https://fred.stlouisfed.org/series/FEDFUNDS) and [card delinquency](https://fred.stlouisfed.org/series/DRCCLACBS) are external context. FRED sources are BLS and Federal Reserve Board. October 2025 unemployment is missing in the downloaded series. Historical blanks are retained, the latest reading must be present. No streaming borrowers. FRED is live fetched at run time only with the refresh flag, with retrieval time recorded in the evidence provenance field. The Taiwan 2005 and South German credit datasets are historical research data, not real time.
 
 ## Error handling and error analysis
 
@@ -64,8 +67,10 @@ Fail-closed checks run inside the pipeline and are recorded in the evidence file
 | Calibration deterioration | ECE ceiling, ECE rise, Brier rise | Flag in evidence and report | No flags on this run |
 | Invalid artefact | SHA-256 checksum of evidence | API returns 503, nothing served | Verified on every request |
 | Training-serving mismatch | Feature contract recorded in evidence | API refuses to serve on mismatch | 19 features, contract ok |
+| TensorFlow artefact invalid or missing | Weight finiteness check before scoring, clear import error | Raise, no scores served | Weights valid, seeded rerun matches in tests |
+| Repeated split failure | Per repeat failure record in evidence | Report failure, fail if a model succeeds under 80% of repeats | 0 failures in 10 repeats |
 
-Error analysis at the illustrative 30% cutoff: 592 false alarms and 661 missed defaults on 6,093 held-out accounts. The 30-40% reliability bin averages 34.1% predicted against 40.2% observed over 473 accounts, so mid-range probabilities run low. The PyTorch challenger ranks well (0.7686 AUC) but calibrates worse than the trees (ECE 0.0322), and an earlier class-weighted variant reached 0.7743 AUC with ECE 0.1989, which is why class weighting was removed. The temporal proxy backtest drops XGBoost AUC from 0.7761 to 0.7541, consistent with drift between the September delay label and October default.
+Error analysis at the illustrative 30% cutoff: 592 false alarms and 661 missed defaults on 6,093 held-out accounts. The 30-40% reliability bin averages 34.1% predicted against 40.2% observed over 473 accounts, so mid-range probabilities run low. The PyTorch challenger ranks well (0.7686 AUC) but calibrates worse than the trees (ECE 0.0322), and an earlier class-weighted variant reached 0.7743 AUC with ECE 0.1989, which is why class weighting was removed. The temporal proxy backtest drops XGBoost AUC from 0.7761 to 0.7541, consistent with drift between the September delay label and October default. TensorFlow ranks between PyTorch and the trees and calibrates better than PyTorch, but its 30-40% bin overpredicts at 35.5% against 28.7% observed over 268 accounts, and its top bin averages 94.3% predicted against 70.0% observed over only 20 accounts, so tail calibration is weak and noisy. Repeated grouped splits put the XGBoost gain at +0.0572 on average against +0.0648 on the main split, so part of the headline gain is split choice, while the interval stays clear of zero.
 
 ## Governance decision - HOLD
 

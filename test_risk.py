@@ -100,6 +100,91 @@ class Evidence(unittest.TestCase):
         self.assertAlmostEqual(self.r["metrics"]["XGBoost"]["auc"], 0.7761, places=3)
         self.assertEqual(self.r["thresholds"]["30"]["fn"], 661)
 
+    def test_tensorflow_checks(self):
+        tf = self.r["tensorflow_checks"]
+        self.assertAlmostEqual(
+            tf["calibration"]["ece"], self.r["metrics"]["TensorFlow"]["ece"]
+        )
+        self.assertEqual(
+            sum(n for _, _, n in tf["calibration"]["bins"]), self.r["sizes"][2]
+        )
+        self.assertGreaterEqual(tf["score_drift_train_to_test"]["psi"], 0)
+        groups = tf["fairness"]["groups"]
+        self.assertEqual(groups["Male"]["n"] + groups["Female"]["n"], self.r["sizes"][2])
+        self.assertAlmostEqual(
+            groups["Female"]["low"] / groups["Male"]["low"],
+            tf["fairness"]["disparate_impact_ratio"],
+        )
+
+    def test_tensorflow_reproducible(self):
+        tr, ca, te = risk.split(self.x, self.y)
+        small_tr, small_te = tr[:2000], te[:500]
+        first = risk.tensorflow_scores(self.x, self.y, small_tr, small_te, epochs=2)
+        second = risk.tensorflow_scores(self.x, self.y, small_tr, small_te, epochs=2)
+        self.assertTrue(np.allclose(first, second, atol=1e-6))
+        self.assertTrue(np.isfinite(first).all())
+
+    def test_tensorflow_invalid_input(self):
+        tr, ca, te = risk.split(self.x, self.y)
+        bad = self.x.copy()
+        bad.iloc[tr[0], 0] = np.inf
+        with self.assertRaises(ValueError):
+            risk.tensorflow_scores(bad, self.y, tr[:100], te[:10], epochs=1)
+
+    def test_tensorflow_missing(self):
+        tr, ca, te = risk.split(self.x, self.y)
+        with patch.object(
+            risk, "_load_tensorflow", side_effect=RuntimeError("unavailable")
+        ):
+            with self.assertRaises(RuntimeError):
+                risk.tensorflow_scores(self.x, self.y, tr[:100], te[:10], epochs=1)
+
+    def test_tensorflow_invalid_weights(self):
+        with self.assertRaises(ValueError):
+            risk._validate_weights([np.array([np.nan])])
+        with self.assertRaises(ValueError):
+            risk._validate_weights([])
+
+    def test_repeated_splits_evidence(self):
+        rep = self.r["repeated_splits"]
+        self.assertEqual(rep["repeats"], 10)
+        self.assertEqual(rep["profile_overlap_max"], 0)
+        self.assertEqual(rep["failures"], [])
+        for name in ["Logistic", "XGBoost", "CatBoost", "LightGBM"]:
+            auc = rep["models"][name]["auc"]
+            self.assertEqual(auc["n"], 10)
+            self.assertLessEqual(auc["ci95"][0], auc["mean"])
+            self.assertLessEqual(auc["mean"], auc["ci95"][1])
+        gain = rep["auc_gain_xgboost_minus_logistic"]
+        self.assertGreater(gain["ci95"][0], 0)
+
+    def test_repeated_split_failure_reported(self):
+        class Broken:
+            def fit(self, x, y):
+                raise RuntimeError("boom")
+
+        calls = {"n": 0}
+
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return Broken()
+            return risk.XGBClassifier(
+                random_state=217, n_estimators=10, n_jobs=1, max_depth=4
+            )
+
+        factories = {
+            "Logistic": lambda: risk.make_pipeline(
+                risk.StandardScaler(), risk.LogisticRegression(max_iter=1000)
+            ),
+            "XGBoost": flaky,
+        }
+        rep = risk.repeated_splits(self.x, self.y, repeats=5, factories=factories)
+        self.assertEqual(len(rep["failures"]), 1)
+        self.assertEqual(rep["failures"][0]["model"], "XGBoost")
+        self.assertEqual(rep["models"]["XGBoost"]["auc"]["n"], 4)
+        self.assertEqual(rep["profile_overlap_max"], 0)
+
 
 def attach(name, check):
     def test(self):
@@ -129,7 +214,7 @@ def invalid(self, p):
 
 for i in range(20):
     attach(f"case_{i}", lambda self, i=i: case(self, i))
-for k in ["XGBoost", "CatBoost", "LightGBM", "Forest", "Logistic", "Isotonic", "Platt", "PyTorch"]:
+for k in ["XGBoost", "CatBoost", "LightGBM", "Forest", "Logistic", "Isotonic", "Platt", "PyTorch", "TensorFlow"]:
     attach(k, lambda self, k=k: metric(self, k))
 for i, p in enumerate([[1], [0, -0.1], [0, 1.1], [0, np.nan], [np.inf, 0]]):
     attach(f"invalid_{i}", lambda self, p=p: invalid(self, p))

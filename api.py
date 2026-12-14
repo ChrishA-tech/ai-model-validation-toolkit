@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-app = FastAPI(title="Credit validation evidence", version="2.0.0")
+app = FastAPI(title="Credit validation evidence", version="2.1.0")
 
 
 def read():
@@ -19,7 +19,7 @@ def read():
         ):
             raise ValueError("Checksum mismatch")
         data = json.loads(raw)
-        if sum(data["sizes"]) != 30000 or len(data["metrics"]) != 8:
+        if sum(data["sizes"]) != 30000 or len(data["metrics"]) != 9:
             raise ValueError("Bad evidence")
         if not data["checks"]["serving_contract"]["contract_ok"]:
             raise ValueError("Training-serving contract failed")
@@ -34,7 +34,7 @@ def read():
 @app.get("/api/health")
 def health():
     read()
-    return {"status": "ok", "version": "2.0.0", "evidence": "verified"}
+    return {"status": "ok", "version": "2.1.0", "evidence": "verified"}
 
 
 @app.get("/api/review")

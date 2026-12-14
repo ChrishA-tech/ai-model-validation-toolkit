@@ -154,6 +154,58 @@ function App({ d }) {
                 {d.checks.calibration_flags.length}.
               </p>
             </Card>
+            <Card title="Repeated grouped splits">
+              <p>
+                {d.repeated_splits.repeats} grouped repeats, profile overlap{" "}
+                {d.repeated_splits.profile_overlap_max}. Complements the
+                held-out, bootstrap and DeLong results.
+              </p>
+              <Table
+                cols={["Model", "AUC mean", "SD", "95% interval", "Brier mean"]}
+                rows={Object.entries(d.repeated_splits.models).map(([k, v]) => [
+                  k,
+                  fmt(v.auc.mean),
+                  fmt(v.auc.sd),
+                  fmt(v.auc.ci95[0]) + " to " + fmt(v.auc.ci95[1]),
+                  fmt(v.brier.mean),
+                ])}
+              />
+              <p>
+                XGBoost minus logistic AUC gain mean{" "}
+                {fmt(d.repeated_splits.auc_gain_xgboost_minus_logistic.mean)},
+                interval{" "}
+                {fmt(d.repeated_splits.auc_gain_xgboost_minus_logistic.ci95[0])}{" "}
+                to{" "}
+                {fmt(d.repeated_splits.auc_gain_xgboost_minus_logistic.ci95[1])}.
+              </p>
+            </Card>
+            <Card title="TensorFlow challenger checks">
+              <Table
+                cols={["Check", "Value"]}
+                rows={[
+                  ["AUC", fmt(d.metrics.TensorFlow.auc)],
+                  ["ECE", fmt(d.tensorflow_checks.calibration.ece)],
+                  ["Brier", fmt(d.tensorflow_checks.calibration.brier)],
+                  [
+                    "Score PSI train to test",
+                    fmt(d.tensorflow_checks.score_drift_train_to_test.psi),
+                  ],
+                  [
+                    "Disparate impact ratio",
+                    fmt(d.tensorflow_checks.fairness.disparate_impact_ratio),
+                  ],
+                  [
+                    "Equal opportunity gap",
+                    pct(d.tensorflow_checks.fairness.equal_opportunity_gap),
+                  ],
+                ]}
+              />
+              <p>
+                Same split and feature contract as the other models.
+                Reliability bins are on the Calibration tab. Group checks are
+                unadjusted.
+              </p>
+            </Card>
             <Card title="Threshold explorer">
               <label>
                 High-risk cutoff {t}%{" "}
@@ -341,12 +393,14 @@ function App({ d }) {
                   v + "%",
                 ])}
               />
-              Excluded from all borrower models.
+              Excluded from all borrower models. {d.provenance.fred}. Taiwan
+              and South German credit data are historical research datasets,
+              not real time.
             </Card>
           </section>
         )}
         <footer>
-          UCI · Default of Credit Card Clients &nbsp; / &nbsp; v2.0.0 ·
+          UCI · Default of Credit Card Clients &nbsp; / &nbsp; v2.1.0 ·
           Historical analysis only
         </footer>
       </main>

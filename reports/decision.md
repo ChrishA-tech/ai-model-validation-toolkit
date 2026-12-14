@@ -10,6 +10,7 @@
 - LightGBM                     0.7689    0.4044    0.5379    0.1414    0.0175
 - CatBoost                     0.7754    0.4275    0.5507    0.1394    0.0148
 - PyTorch                      0.7686    0.4009    0.5372    0.1424    0.0322
+- TensorFlow                   0.7712    0.4033    0.5423    0.1416    0.0236
 - Platt                        0.7761    0.4161    0.5522    0.1399    0.0167
 - Isotonic                     0.7750    0.4155    0.5499    0.1398    0.0192
 - Paired DeLong vs logistic   +0.0648   95% CI [0.0517, 0.0778]   p=2.43e-22
@@ -43,6 +44,12 @@
 ## Error analysis and temporal check
 
 - Bootstrap AUC gain vs logistic   95% CI [0.0506, 0.0773]
+- Repeated grouped splits   10 repeats   overlap 0
+- XGBoost AUC mean 0.7786   sd 0.0044
+- AUC gain mean +0.0572   95% CI [+0.0509, +0.0634]
+- TensorFlow AUC 0.7712   ECE 0.0236   Brier 0.1416
+- TensorFlow score PSI train to test 0.0022
+- TensorFlow disparate impact 1.067   opportunity gap +3.14%
 - Temporal proxy backtest   train 15029   test 14971
 - Temporal XGBoost AUC 0.7541   logistic AUC 0.7045
 - Train label is September delay, test label is October default.
