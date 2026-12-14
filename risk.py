@@ -1,0 +1,324 @@
+"""Taiwan default research. The XGBoost specification is fixed before test evaluation."""
+
+import argparse
+import hashlib
+import io
+import json
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from catboost import CatBoostClassifier
+from lightgbm import LGBMClassifier
+from scipy.stats import ks_2samp, norm, wasserstein_distance
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.isotonic import IsotonicRegression
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
+from sklearn.model_selection import GroupShuffleSplit
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from xgboost import DMatrix, XGBClassifier
+
+from sources import DATA, fetch, macro
+from validate import psi
+
+OUT = Path("reports")
+FEATURES = [
+    "LIMIT_BAL",
+    "PAY_0",
+    *[f"PAY_{i}" for i in range(2, 7)],
+    *[f"BILL_AMT{i}" for i in range(1, 7)],
+    *[f"PAY_AMT{i}" for i in range(1, 7)],
+]
+HASHES = {
+    350: "56c885f84457f6680f8438f02bfcdac9579323d8a94465ee5f26e32baa727602",
+    522: "0b40d40eb7321693d559e247a556f88a6cc8df8489c3cb2ae084db7592584551",
+}
+
+
+def archive(key):
+    raw = (DATA / f"{key}.zip").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != HASHES[key]:
+        raise ValueError("Untrusted dataset")
+    return zipfile.ZipFile(io.BytesIO(raw))
+
+
+def load():
+    with archive(350) as z:
+        df = pd.read_excel(io.BytesIO(z.read(z.namelist()[0])), header=1)
+    if (
+        df.shape != (30000, 25)
+        or not df.ID.is_unique
+        or df.isna().any().any()
+        or df.columns[-1] != "default payment next month"
+    ):
+        raise ValueError("Taiwan contract failed")
+    return df[FEATURES], df.iloc[:, -1].to_numpy(), df.SEX.to_numpy()
+
+
+def split(x, y):
+    if (
+        list(x) != FEATURES
+        or not np.isfinite(x).all().all()
+        or (x.LIMIT_BAL <= 0).any()
+    ):
+        raise ValueError("Invalid feature contract")
+    if len(x) != len(y) or set(y) != {0, 1} or not 0.05 < y.mean() < 0.95:
+        raise ValueError("Check target balance")
+    groups = pd.util.hash_pandas_object(x, index=False)
+
+    def partition(idx, fraction):
+        a, b = next(
+            GroupShuffleSplit(n_splits=1, test_size=fraction, random_state=217).split(
+                idx, groups=groups.iloc[idx]
+            )
+        )
+        return idx[a], idx[b]
+
+    dev, test = partition(np.arange(len(x)), 0.2)
+    train, cal = partition(dev, 0.25)
+    return train, cal, test
+
+
+def delong(y, a, b):
+    def influence(p):
+        pos, neg = np.sort(p[y == 1]), np.sort(p[y == 0])
+
+        def mid(ref, v):
+            return (np.searchsorted(ref, v) + np.searchsorted(ref, v, side="right")) / (
+                2 * len(ref)
+            )
+
+        return mid(neg, p[y == 1]), 1 - mid(pos, p[y == 0])
+
+    diff = [x - z for x, z in zip(influence(a), influence(b))]
+    delta = float(diff[0].mean())
+    se = np.sqrt(sum(np.var(d, ddof=1) / len(d) for d in diff))
+    return [
+        delta,
+        delta - 1.96 * se,
+        delta + 1.96 * se,
+        float(2 * norm.sf(abs(delta) / se)) if se else float(delta == 0),
+    ]
+
+
+def assess(y, p):
+    if (
+        len(y) != len(p)
+        or set(y) != {0, 1}
+        or not np.isfinite(p).all()
+        or min(p) < 0
+        or max(p) > 1
+    ):
+        raise ValueError("Invalid probability or class")
+    auc = roc_auc_score(y, p)
+    bins = []
+    for i in range(10):
+        mask = np.minimum((p * 10).astype(int), 9) == i
+        if mask.any():
+            bins.append([float(p[mask].mean()), float(y[mask].mean()), int(mask.sum())])
+    return {
+        "auc": auc,
+        "gini": 2 * auc - 1,
+        "ks": float(ks_2samp(p[y == 0], p[y == 1], method="asymp").statistic),
+        "ap": average_precision_score(y, p),
+        "brier": brier_score_loss(y, p),
+        "ece": sum(abs(a - b) * n for a, b, n in bins) / len(y),
+        "bins": bins,
+    }
+
+
+def rates(y, p, t=0.3):
+    high = p >= t
+    return {
+        "n": len(y),
+        "low": float((~high).mean()),
+        "opportunity": float((~high[y == 0]).mean()),
+        "fp": int(high[y == 0].sum()),
+        "fn": int((~high[y == 1]).sum()),
+    }
+
+
+def monitor(refresh):
+    result = {}
+    for name in ["UNRATE", "FEDFUNDS", "DRCCLACBS"]:
+        path = DATA / (name + ".csv")
+        raw = (
+            fetch("https://fred.stlouisfed.org/graph/fredgraph.csv?id=" + name)
+            if refresh
+            else path.read_bytes()
+        )
+        f = macro(raw) if name == "DRCCLACBS" else pd.read_csv(io.BytesIO(raw))
+        dates = pd.to_datetime(f.observation_date)
+        if (
+            list(f) != ["observation_date", name]
+            or len(f) < 2
+            or pd.isna(f[name].iloc[-1])
+            or not f[name].dropna().between(0, 100).all()
+            or dates.max() > pd.Timestamp.today()
+            or (
+                name != "DRCCLACBS"
+                and (
+                    not dates.dt.is_month_start.all()
+                    or not dates.diff().iloc[1:].dt.days.between(28, 31).all()
+                )
+            )
+        ):
+            raise ValueError(name)
+        result[name] = [str(f.observation_date.iloc[-1]), float(f[name].iloc[-1])]
+        if refresh:
+            tmp = path.with_suffix(".part")
+            tmp.write_bytes(raw)
+            tmp.replace(path)
+    return result
+
+
+def south():
+    with archive(522) as z:
+        f = pd.read_csv(z.open("SouthGermanCredit.asc"), sep=r"\s+")
+    x = f[["laufzeit", "hoehe", "rate", "bishkred"]]
+    y = 1 - f.kredit.to_numpy()
+    a, b = next(
+        GroupShuffleSplit(n_splits=1, test_size=0.3, random_state=217).split(
+            x, groups=pd.util.hash_pandas_object(x, index=False)
+        )
+    )
+    model = make_pipeline(StandardScaler(), LogisticRegression()).fit(x.iloc[a], y[a])
+    return dict(n=len(b), **assess(y[b], model.predict_proba(x.iloc[b])[:, 1]))
+
+
+def shift(a, b):
+    return {
+        "ks": float(ks_2samp(a, b, method="asymp").statistic),
+        "wasserstein": float(wasserstein_distance(a, b)),
+        "psi": psi(a, b),
+    }
+
+
+def run(refresh=False):
+    fred = monitor(refresh)
+    x, y, sex = load()
+    tr, ca, te = split(x, y)
+    test = x.iloc[te]
+    yt = y[te]
+    opts = {"random_state": 217, "n_estimators": 100, "n_jobs": 1}
+    tree = XGBClassifier(**opts, max_depth=4, learning_rate=0.07)
+    models = {
+        "XGBoost": tree,
+        "Logistic": make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)),
+        "Forest": RandomForestClassifier(**opts, min_samples_leaf=15),
+        "LightGBM": LGBMClassifier(**opts, verbosity=-1),
+        "CatBoost": CatBoostClassifier(
+            iterations=100,
+            random_seed=217,
+            thread_count=1,
+            verbose=False,
+            allow_writing_files=False,
+        ),
+    }
+    scores = {}
+    for name, model in models.items():
+        model.fit(x.iloc[tr], y[tr])
+        scores[name] = model.predict_proba(test)[:, 1].astype(float)
+    margin = lambda f: tree.predict(f, output_margin=True).reshape(-1, 1)
+    mc, mt = margin(x.iloc[ca]), margin(test)
+    scores["Platt"] = LogisticRegression().fit(mc, y[ca]).predict_proba(mt)[:, 1]
+    scores["Isotonic"] = (
+        IsotonicRegression(out_of_bounds="clip")
+        .fit(mc.ravel(), y[ca])
+        .predict(mt.ravel())
+    )
+    p = scores["XGBoost"]
+    metrics = {k: assess(yt, v) for k, v in scores.items()}
+    phi = tree.get_booster().predict(DMatrix(test), pred_contribs=True)
+    np.testing.assert_allclose(phi.sum(axis=1), mt.ravel(), atol=1e-5)
+    global_shap = dict(
+        zip(FEATURES, abs(phi[:, :-1]).mean(axis=0).astype(float).tolist())
+    )
+    cases = []
+    for label, idx in [
+        ("False alarm", np.flatnonzero((yt == 0) & (p >= 0.3))),
+        ("Miss", np.flatnonzero((yt == 1) & (p < 0.3))),
+    ]:
+        for i in idx[np.argsort(-abs(yt[idx] - p[idx]))[:10]]:
+            cases.append(
+                {
+                    "kind": label,
+                    "score": p[i],
+                    "base": float(phi[i, -1]),
+                    "values": dict(zip(FEATURES, phi[i, :-1].tolist())),
+                }
+            )
+    groups = {
+        name: rates(yt[sex[te] == code], p[sex[te] == code])
+        for code, name in [(1, "Male"), (2, "Female")]
+    }
+    m, w = groups.values()
+    scenarios = {}
+    for name, factor, delay in [
+        ("Payment squeeze", 0.7, 0),
+        ("Arrears", 1, 1),
+        ("Combined", 0.5, 2),
+    ]:
+        shock = test.copy()
+        shock["PAY_AMT1"] = (shock.PAY_AMT1 * factor).round().astype(int)
+        if delay:
+            shock["PAY_0"] = np.minimum(8, np.maximum(0, shock.PAY_0) + delay)
+        q = tree.predict_proba(shock)[:, 1]
+        scenarios[name] = dict(
+            mean=float(q.mean()),
+            flips=int(((q >= 0.3) != (p >= 0.3)).sum()),
+            **shift(p, q),
+        )
+    drift = {k: shift(x.iloc[tr][k], test[k]) for k in FEATURES}
+    result = {
+        "sizes": list(map(len, [tr, ca, te])),
+        "duplicates": int(x.duplicated().sum()),
+        "mean": float(p.mean()),
+        "observed": float(yt.mean()),
+        "metrics": metrics,
+        "delong": delong(yt, p, scores["Logistic"]),
+        "groups": groups,
+        "ratio": w["low"] / m["low"],
+        "gap": w["opportunity"] - m["opportunity"],
+        "shap": global_shap,
+        "cases": cases,
+        "scenarios": scenarios,
+        "drift": drift,
+        "score_shift": shift(tree.predict_proba(x.iloc[tr])[:, 1], p),
+        "south": south(),
+        "fred": fred,
+        "thresholds": {str(i): rates(yt, p, i / 100) for i in range(5, 91)},
+    }
+    OUT.mkdir(exist_ok=True)
+    payload = json.dumps(result, allow_nan=False, indent=2)
+    from evidence import export
+
+    export(result)
+    path = OUT / "risk.json"
+    path.write_text(payload)
+    (OUT / "risk.sha256").write_text(hashlib.sha256(payload.encode()).hexdigest())
+    print(result["sizes"], metrics["XGBoost"], result["delong"])
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--track", action="store_true")
+    args = parser.parse_args()
+    result = run(args.refresh)
+    if args.track:
+        import mlflow
+
+        mlflow.set_tracking_uri(Path("mlruns").resolve().as_uri())
+        mlflow.set_experiment("Taiwan validation")
+        with mlflow.start_run():
+            mlflow.log_params({"seed": 217, "dataset": HASHES[350], "trees": 100})
+            for name, metrics in result["metrics"].items():
+                mlflow.log_metrics(
+                    {name + "_" + k: v for k, v in metrics.items() if k != "bins"}
+                )
+            mlflow.log_artifact(str(OUT / "risk.json"))

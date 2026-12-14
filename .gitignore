@@ -4,3 +4,7 @@ __pycache__/
 dist/
 *.part
 .ruff_cache/
+
+mlruns/
+.coverage*
+web/node_modules/

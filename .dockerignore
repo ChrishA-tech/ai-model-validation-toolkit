@@ -1,0 +1,6 @@
+*
+!api.py
+!web/public/
+!reports/risk.json
+!reports/risk.sha256
+!reports/validation.pdf

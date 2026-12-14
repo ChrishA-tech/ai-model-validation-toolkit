@@ -1,4 +1,56 @@
-# AI Model Validation Toolkit
+# AI Model Validation Toolkit · v2
+
+**Can boosted trees predict next-month credit card default more accurately than a logistic baseline?** On 6,093 held-out Taiwan accounts, XGBoost gained 0.0648 ROC AUC over logistic regression. The paired DeLong 95% interval was +0.0517 to +0.0778. The strongest probability accuracy came from CatBoost. The small differences between tree models do not establish a winner.
+
+[Review PDF](reports/validation.pdf) · [Decision and findings](reports/decision.md) · [Machine-readable evidence](reports/risk.json) · [German benchmark](reports/REPORT.md) · [Releases](https://github.com/ChrishA-tech/ai-model-validation-toolkit/releases)
+
+| Taiwan test | ROC AUC ↑ | KS ↑ | Brier ↓ | ECE ↓ |
+|---|---:|---:|---:|---:|
+| Logistic | .7113 | .3655 | .1511 | .0412 |
+| Random forest | .7749 | .4194 | .1399 | .0099 |
+| LightGBM | .7689 | .4044 | .1414 | .0175 |
+| CatBoost | .7754 | .4275 | .1394 | .0148 |
+| XGBoost | .7761 | .4161 | .1397 | .0137 |
+| XGBoost + Platt | .7761 | .4161 | .1399 | .0167 |
+| XGBoost + isotonic | 0.7750 | 0.4155 | 0.1398 | 0.0192 |
+
+## Run the validation desk
+
+Python 3.12 on Linux x86-64 with libgomp1. Use a virtual environment. The checked-in React bundle works offline.
+
+~~~bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+bash release.sh
+uvicorn api:app --host 127.0.0.1 --port 8000
+~~~
+
+Open http://127.0.0.1:8000 for the six dashboard views or /docs for FastAPI. The read-only API serves the validation evidence and a threshold lookup from 5% to 90%. It accepts no borrower applications. The UI and API use the same precomputed results. SHA-256 detects accidental JSON corruption. It cannot authenticate a malicious replacement of both files.
+
+- Run `python risk.py --track` for local MLflow metrics and artefacts in mlruns. The lightweight file backend is deprecated upstream. Keep it local.
+- Run `bash release.sh --refresh` to refresh public FRED data and the original UCI archive. Network errors stop the build. The two v2 archives stay pinned by SHA-256. Review changes before updating the pins.
+- Rebuild React with `cd web && npm ci && npx --no-install esbuild app.jsx --bundle --minify --outfile=public/app.js`.
+- Alternatively, serve the checked-in evidence with `docker build -t validation-desk . && docker run --rm -p 127.0.0.1:8000:8000 validation-desk`. The non-root runtime does not train models.
+- CI runs the offline analysis and tests with a combined line coverage floor of 80%. Version tags deliver a checksummed release. Release assets contain the report, snapshots, UI and code.
+
+## Model card and investigation
+
+- **Data.** [Yeh, Default of Credit Card Clients](https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients), UCI, CC BY 4.0. Original Taiwan archive, 30,000 accounts from 2005. Use 19 limit, repayment, bill and payment features. ID and demographics are excluded. PAY_0 is the most recent repayment status. BILL_AMT1 and PAY_AMT1 refer to the most recent statement and payment amounts.
+- **Leakage.** Group identical predictor vectors (817 repeat rows) before partitioning 17,954 train, 5,953 calibration and 6,093 test records. The split is random. An out-of-time claim would require later cohorts. DeLong assumes independent test observations, so dependence within repeated profiles could narrow the interval.
+- **Errors.** At an illustrative 30% cutoff XGBoost makes 592 false alarms and misses 661 defaults. Inspect the 10 most confident errors of each type with native exact TreeSHAP. The global plot averages absolute logit contributions over every test account. The ten equal-width reliability bins omit empty bins. The 30–40% bin averages 34.1% predicted versus 40.2% observed over 473 accounts. Neither calibration method is automatically promoted.
+- **Sensitivity.** Scenario one cuts the latest payment by 30%. Scenario two adds one delay level to the nonnegative part of PAY_0. The combined scenario halves payment and adds two levels. Delays cap at eight. It changes 4,272 flags. This deliberately severe perturbation can create inconsistent histories and cannot forecast losses. CSI uses the same quantile PSI method for each feature. Ties collapse bins. Wasserstein is in feature units. Train/test drift measures sampling differences.
+- **Group checks.** The female/male low-risk selection ratio is 1.054. The opportunity difference among observed non-defaults is +2.26 percentage points. These descriptive comparisons require proxy review, intersectional analysis and uncertainty assessment.
+- **Separate checks.** [Groemping, South German Credit](https://archive.ics.uci.edu/dataset/522/south+german+credit), UCI, CC BY 4.0. A four-variable logistic sensitivity study uses term, transformed amount, instalment rate and credits. The 1,000 corrected records overlap the historical German sample. Never count them as independent replication.
+- **Monitoring.** US [unemployment](https://fred.stlouisfed.org/series/UNRATE), [effective federal funds rate](https://fred.stlouisfed.org/series/FEDFUNDS) and [card delinquency](https://fred.stlouisfed.org/series/DRCCLACBS) are external context. FRED sources are BLS and Federal Reserve Board. October 2025 unemployment is missing in the downloaded series. Historical blanks are retained, the latest reading must be present. No streaming borrowers.
+
+## Governance decision · HOLD
+
+The model inventory, reproducible challenge, limitations and open actions illustrate model risk practices discussed in PRA SS1/23 and historical US SR 11-7 guidance. Check current supervisory requirements independently. This is a self-review with no regulatory attestation. No independent sign-off exists. Basel capital and IFRS 9 expected credit loss require additional evidence including horizon-specific PD, exposure, loss severity and scenario assumptions.
+
+---
+
+## Original German benchmark · v1
 
 **Does a more complex classifier improve credit risk decisions?** On this historical benchmark the forest misses three fewer bad cases but raises 31 additional false alarms. Under the dataset's 5:1 cost assumption, the logistic model saves 16 cost units. Neither model is approved for lending.
 
