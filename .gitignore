@@ -1,0 +1,6 @@
+__pycache__/
+.venv/
+.tmp*/
+dist/
+*.part
+.ruff_cache/
