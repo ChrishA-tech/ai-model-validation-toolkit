@@ -31,7 +31,8 @@ def build(out):
             )
         (out / name).write_text(text)
     (out / "risk.json").write_bytes(payload)
-    for name in ["validation.pdf", "quarters.csv", "study.html"]:
+    shutil.copytree("reports/figures", out / "figures", dirs_exist_ok=True)
+    for name in ["study.pdf", "validation.pdf", "quarters.csv", "study.html"]:
         shutil.copyfile("reports/" + name, out / name)
     assert 'fetch("./risk.json")' in (out / "app.js").read_text()
 

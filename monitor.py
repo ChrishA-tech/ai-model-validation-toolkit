@@ -11,12 +11,16 @@ SITE = "https://credit-validation-desk-chrish.royalbuttercup16.chatgpt.site/"
 
 
 def verify(name, body):
+    if name.startswith("figures/"):
+        if not body.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("Invalid figure")
+        return
     if name == "risk.json":
         if sha256(body).hexdigest() != Path("reports/risk.sha256").read_text().strip():
             raise ValueError("Unexpected model snapshot")
-    elif name == "validation.pdf" and not body.startswith(b"%PDF"):
+    elif name in ("validation.pdf", "study.pdf") and not body.startswith(b"%PDF"):
         raise ValueError("Invalid PDF")
-    elif name != "validation.pdf":
+    elif name not in ("validation.pdf", "study.pdf"):
         marker = {
             "": "Validation desk",
             "app.js": "Model comparison",
@@ -35,6 +39,8 @@ def main():
         "risk.json",
         "app.js",
         "study.html",
+        "study.pdf",
+        *["figures/" + p.name for p in sorted(Path("reports/figures").glob("*.png"))],
         "quarters.csv",
         "style.css",
         "validation.pdf",

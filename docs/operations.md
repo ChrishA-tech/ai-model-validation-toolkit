@@ -1,6 +1,6 @@
 # Public desk operations
 
-The published dashboard is a static snapshot. FastAPI remains available locally. The [daily probe](../.github/workflows/monitor.yml) runs at 09:17 UTC on standard public runners. It checks seven URLs, timeouts, redirects, markers and the SHA-256 of the model evidence. GitHub retains JSON artefacts for 30 days. A failed check fails the workflow. The repository owner should enable Actions failure notifications. No uptime percentage is claimed.
+The published dashboard is a static snapshot. FastAPI remains available locally. The [daily probe](../.github/workflows/monitor.yml) runs at 09:17 UTC on standard public runners. It checks the dashboard, paper, figures and supporting assets, timeouts, redirects, markers and the SHA-256 of the model evidence. GitHub retains JSON artefacts for 30 days. A failed check fails the workflow. The repository owner should enable Actions failure notifications. No uptime percentage is claimed.
 
 ## Access incident · 15 December 2026 UTC
 
