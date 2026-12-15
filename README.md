@@ -1,5 +1,9 @@
 # AI Model Validation Toolkit - v2.1.0
 
+[**Open interactive demo**](https://credit-validation-desk-chrish.royalbuttercup16.chatgpt.site/) · [Technical working paper](https://credit-validation-desk-chrish.royalbuttercup16.chatgpt.site/study.html) · [Monitoring and incident log](docs/operations.md) · [Independent review request](docs/review.md)
+
+**Forward test.** Across 27 US credit card delinquency quarters from 2020 Q1 through 2026 Q3, expanding-window regression reduced mean absolute error from 0.236 to 0.178 percentage points versus a two-quarter-lag persistence baseline. [Forecast ledger](reports/quarters.csv). Revised portfolio rates cannot establish contemporary borrower performance. Run `python temporal.py` to reproduce, then `python demo.py /tmp/desk` for the static export.
+
 [![Validate and deliver](https://github.com/ChrishA-tech/ai-model-validation-toolkit/actions/workflows/validation.yml/badge.svg)](https://github.com/ChrishA-tech/ai-model-validation-toolkit/actions/workflows/validation.yml)
 
 **Can boosted trees predict next-month credit card default more accurately than a logistic baseline?** On 6,093 held-out Taiwan accounts, XGBoost gained 0.0648 ROC AUC over logistic regression. The paired DeLong 95% interval was +0.0517 to +0.0778 and the paired bootstrap interval was +0.0506 to +0.0773. The strongest probability accuracy came from CatBoost. The small differences between tree models do not establish a winner.
