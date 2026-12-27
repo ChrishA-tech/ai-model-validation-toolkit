@@ -1,6 +1,6 @@
 # AI Model Validation Toolkit - v2.1.0
 
-[**Open interactive demo**](https://credit-validation-desk-chrish.royalbuttercup16.chatgpt.site/) · [Download the research PDF](reports/study.pdf) · [Technical working paper](https://credit-validation-desk-chrish.royalbuttercup16.chatgpt.site/study.html) · [Monitoring and incident log](docs/operations.md) · [Independent review request](docs/review.md)
+[**Open interactive demo**](https://chrisha-tech.github.io/credit-validation/) · [Download the research PDF](reports/study.pdf) · [Technical working paper](https://chrisha-tech.github.io/credit-validation/study.html) · [Monitoring and incident log](docs/operations.md) · [Independent review request](docs/review.md)
 
 **Forward test.** Across 27 US credit card delinquency quarters from 2020 Q1 through 2026 Q3, expanding-window regression reduced mean absolute error from 0.236 to 0.178 percentage points versus a two-quarter-lag persistence baseline. [Forecast ledger](reports/quarters.csv). Revised portfolio rates cannot establish contemporary borrower performance. Run `python temporal.py` to reproduce, then `python demo.py /tmp/desk` for the static export.
 
@@ -135,6 +135,6 @@ Pull requests and main pushes test and package the offline analysis on standard 
 
 ## Working paper reproduction
 
-[Read the study online](https://credit-validation-desk-chrish.royalbuttercup16.chatgpt.site/study.html) · [Figures](reports/figures) · [Paper generator](paper.py)
+[Read the study online](https://chrisha-tech.github.io/credit-validation/study.html) · [Figures](reports/figures) · [Paper generator](paper.py)
 
 Use the committed v2.1 model snapshot and quarterly CSV in a clean checkout. On Debian with Python 3.12 and fonts-liberation, install numpy, pandas and reportlab from the pinned versions in requirements.txt plus matplotlib==3.10.8. Run `python paper.py` before `python demo.py /tmp/desk`. The paper is a frozen research edition. Review the narrative and data hashes before regenerating it with changed evidence. The public availability monitor includes the article, full paper and seven PNG figures.

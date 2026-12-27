@@ -7,7 +7,7 @@ import urllib.request
 from hashlib import sha256
 from pathlib import Path
 
-SITE = "https://credit-validation-desk-chrish.royalbuttercup16.chatgpt.site/"
+SITE = "https://chrisha-tech.github.io/credit-validation/"
 
 
 def verify(name, body):

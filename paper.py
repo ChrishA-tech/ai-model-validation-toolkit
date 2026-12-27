@@ -556,7 +556,7 @@ refs = [
 for j, ref in enumerate(refs):
     add("ref", f"[{j + 1}]  {ref}")
 repo = "https://github.com/ChrishA-tech/ai-model-validation-toolkit"
-site = "https://credit-validation-desk-chrish.royalbuttercup16.chatgpt.site"
+site = "https://chrisha-tech.github.io/credit-validation"
 
 
 for b, expected in [(2, [-0.010, 0.135]), (4, [-0.024, 0.161]), (6, [-0.025, 0.170])]:
