@@ -1,6 +1,6 @@
 # Independent review request
 
-**Status — open, no external sign-off.** Please reproduce the study from a clean checkout and report your commit, environment, affiliations, conflicts, commands and deviations in a public issue. Do not upload personal records.
+**Status - open, no external sign-off.** Please reproduce the study from a clean checkout and report your commit, environment, affiliations, conflicts, commands and deviations in a public issue. Do not upload personal records.
 
 1. Verify the input archive hashes and inspect profile overlap across grouped development, calibration and test splits.
 2. Recompute the paired AUC difference and challenge the independence assumptions. Compare calibration across bins with uncertainty estimates.
