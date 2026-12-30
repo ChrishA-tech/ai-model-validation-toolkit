@@ -138,3 +138,8 @@ Pull requests and main pushes test and package the offline analysis on standard 
 [Read the study online](https://chrisha-tech.github.io/credit-validation/study.html) · [Figures](reports/figures) · [Paper generator](paper.py)
 
 Use the committed v2.1 model snapshot and quarterly CSV in a clean checkout. On Debian with Python 3.12 and fonts-liberation, install numpy, pandas and reportlab from the pinned versions in requirements.txt plus matplotlib==3.10.8. Run `python paper.py` before `python demo.py /tmp/desk`. The paper is a frozen research edition. Review the narrative and data hashes before regenerating it with changed evidence. The public availability monitor includes the article, full paper and seven PNG figures.
+
+## Clinical statistical programming demonstration
+
+`clinical_stats.py` is a reproducible statistical-programming demonstration using **synthetic demo data only - not real patient data**. It validates the analysis schema, rejects duplicate participants and inconsistent completion records, reports randomised, completed and missing week-12 counts, builds baseline and adverse-event summaries by arm, and estimates the treatment-minus-control mean change with a 95% confidence interval. The deterministic seed 7 run has 240 randomised synthetic participants, 222 completed, 18 missing week-12 outcomes, and a mean change difference of -3.80 (95% CI -5.24 to -2.35). Run `python clinical_stats.py` and `python -m unittest test_clinical_stats -v`. This demonstrates transferable Python statistical programming and validation controls; it is not CDISC delivery and does not claim Stata, SAS or R production experience.
+
